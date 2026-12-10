@@ -16,6 +16,7 @@
 //! what is sure to be needed while the evaluation goes on. The protocol is
 //! in its docs/research/evaluator-protocol.md.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{Builder, JoinHandle};
@@ -70,8 +71,12 @@ impl Feed {
             .name("drv-feed".into())
             .stack_size(64 << 20)
             .spawn(session::bind(move || {
+                // two fibers can make the same derivation, and an import
+                // renders one again: each is announced once
+                let mut announced: HashSet<StorePath> = HashSet::new();
                 loop {
-                    let (batch, end) = next_batch(&rx);
+                    let (mut batch, end) = next_batch(&rx);
+                    batch.retain(|d| announced.insert(d.clone()));
                     if !batch.is_empty() {
                         // the daemon holds each `.drv` before the scheduler
                         // hears of it, so it can read it from the store
@@ -109,7 +114,9 @@ impl Feed {
             .map_err(|_| Error::Protocol("derivation feed thread panicked".into()))??;
         let mut lines = String::new();
         for (drv, output) in roots {
-            lines.push_str(&format!("{{\"want\":\"{drv}\",\"outputs\":[\"{output}\"]}}\n"));
+            lines.push_str(&format!(
+                "{{\"want\":\"{drv}\",\"outputs\":[\"{output}\"]}}\n"
+            ));
         }
         lines.push_str("{\"eof\":true}\n");
         out.write_all(lines.as_bytes())

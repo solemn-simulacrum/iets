@@ -17,6 +17,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::drv_feed::Hook;
 use crate::env::Env;
 use crate::events::Events;
 use crate::ignored::Ignored;
@@ -44,7 +45,7 @@ pub struct Session {
     pub events: Events,
     /// Told about each derivation as it is made, when a build scheduler
     /// takes them over during the evaluation (`crate::drv_feed`).
-    pub drv_feed: OnceLock<crate::drv_feed::Hook>,
+    pub drv_feed: OnceLock<Hook>,
     settings: OnceLock<Settings>,
     /// `--cache-dir`, which comes after the settings are read.
     cache_dir: OnceLock<PathBuf>,

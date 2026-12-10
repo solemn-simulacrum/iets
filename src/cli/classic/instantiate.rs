@@ -13,8 +13,8 @@ use super::{
 use crate::api::build::{Dispatch, Root};
 use crate::api::{build as apibuild, installable};
 use crate::build::render::Style;
-use crate::drv_feed::Feed;
 use crate::cli::{self, Outcome, Run, abs_path, auto_args, cwd, render};
+use crate::drv_feed::Feed;
 use crate::eval::{Error, Evaluator, Pos};
 use crate::provenance::Provenance;
 use crate::remote::plan::Plan;
@@ -128,9 +128,10 @@ pub fn main(argv: &[String]) -> i32 {
     match cli::run_reported(Run::on(ec), move |ev, _| {
         let feed = match &ev.session().settings().drv_feed {
             Some(to) if !inst.eval_only && !inst.readonly => {
-                let out = crate::log::open_sink(Path::new(to))
-                    .map_err(|e| crate::error::Error::io(format!("opening IETS_DRV_FEED {to}"), e))?;
-                let (feed, hook) = Feed::start(&local(), ev.drv.drvs.clone(), ev.known.clone(), out)?;
+                let out = log::open_sink(Path::new(to))
+                    .map_err(|e| error::Error::io(format!("opening IETS_DRV_FEED {to}"), e))?;
+                let (feed, hook) =
+                    Feed::start(&local(), ev.drv.drvs.clone(), ev.known.clone(), out)?;
                 let _ = ev.session().drv_feed.set(hook);
                 Some(feed)
             }
@@ -142,9 +143,12 @@ pub fn main(argv: &[String]) -> i32 {
         // process exits: the scheduler drops what it has not started.
         if let Some(feed) = feed {
             let roots: Option<Vec<_>> = match &made {
-                Ok(Made::Drvs(roots, _)) => {
-                    Some(roots.iter().map(|r| (r.drv.clone(), r.output.clone())).collect())
-                }
+                Ok(Made::Drvs(roots, _)) => Some(
+                    roots
+                        .iter()
+                        .map(|r| (r.drv.clone(), r.output.clone()))
+                        .collect(),
+                ),
                 _ => None,
             };
             if let Some(roots) = roots
