@@ -42,6 +42,9 @@ pub struct Session {
     pub profile: Profile,
     /// Where this run's instrumentation events go (`crate::events`).
     pub events: Events,
+    /// Told about each derivation as it is made, when a build scheduler
+    /// takes them over during the evaluation (`crate::drv_feed`).
+    pub drv_feed: OnceLock<crate::drv_feed::Hook>,
     settings: OnceLock<Settings>,
     /// `--cache-dir`, which comes after the settings are read.
     cache_dir: OnceLock<PathBuf>,

@@ -13,6 +13,7 @@ use super::{
 use crate::api::build::{Dispatch, Root};
 use crate::api::{build as apibuild, installable};
 use crate::build::render::Style;
+use crate::drv_feed::Feed;
 use crate::cli::{self, Outcome, Run, abs_path, auto_args, cwd, render};
 use crate::eval::{Error, Evaluator, Pos};
 use crate::provenance::Provenance;
@@ -125,8 +126,33 @@ pub fn main(argv: &[String]) -> i32 {
     let inst = Arc::clone(&i);
     let eval_options = options.clone();
     match cli::run_reported(Run::on(ec), move |ev, _| {
+        let feed = match &ev.session().settings().drv_feed {
+            Some(to) if !inst.eval_only && !inst.readonly => {
+                let out = crate::log::open_sink(Path::new(to))
+                    .map_err(|e| crate::error::Error::io(format!("opening IETS_DRV_FEED {to}"), e))?;
+                let (feed, hook) = Feed::start(&local(), ev.drv.drvs.clone(), ev.known.clone(), out)?;
+                let _ = ev.session().drv_feed.set(hook);
+                Some(feed)
+            }
+            _ => None,
+        };
         let mut values = Vec::new();
         let mut made = run(ev, &inst, &mut values);
+        // An evaluation that failed ends the feed without `eof`, when the
+        // process exits: the scheduler drops what it has not started.
+        if let Some(feed) = feed {
+            let roots: Option<Vec<_>> = match &made {
+                Ok(Made::Drvs(roots, _)) => {
+                    Some(roots.iter().map(|r| (r.drv.clone(), r.output.clone())).collect())
+                }
+                _ => None,
+            };
+            if let Some(roots) = roots
+                && let Err(e) = feed.finish(&roots)
+            {
+                made = Err(e);
+            }
+        }
         if inst.eval_only && !inst.readonly {
             // Nix keeps the objects evaluated before a later value fails.
             let registered = apibuild::register(ev, &local(), &eval_options);

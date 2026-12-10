@@ -987,6 +987,10 @@ fn derivation_strict_internal(
             source,
         },
     );
+    // after `record_created`: the feed's upload reads the ATerm from there
+    if let Some(h) = ev.session().drv_feed.get() {
+        h.made(drv_path.clone());
+    }
 
     let (dp, drv_path_bytes) = drv_path_string(ev, drv_path.to_full_string().as_bytes());
     if ev.drv.keep_site {

@@ -23,6 +23,7 @@ pub mod error;
 pub mod eval;
 pub mod events;
 pub mod fetch;
+pub mod drv_feed;
 pub(crate) mod flake;
 pub mod ignored;
 pub mod jobs;

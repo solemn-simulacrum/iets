@@ -92,6 +92,9 @@ pub struct Settings {
     pub events: u32,
     /// `IETS_EVENTS_TO`: where the events go. `None` is stderr.
     pub events_to: Option<String>,
+    /// `IETS_DRV_FEED`: where `nix-instantiate` announces each derivation as
+    /// it makes it, for a build scheduler (`crate::drv_feed`).
+    pub drv_feed: Option<String>,
     /// `IETS_PROFILE`: sample the call stack, weighed by time (`eval`) or by
     /// arena bytes (`alloc`).
     pub profile: Option<Mode>,
@@ -376,6 +379,7 @@ impl Settings {
                 None => 0,
             },
             events_to: env.str("IETS_EVENTS_TO"),
+            drv_feed: env.str("IETS_DRV_FEED"),
             profile,
             profile_to: env.str("IETS_PROFILE_TO"),
             profile_hz: env.num("IETS_PROFILE_HZ")?.unwrap_or(99),
