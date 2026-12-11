@@ -6,6 +6,7 @@ use crate::session::exit;
 use crate::cli::help::{self, arg_error};
 use crate::cli::{self, EvalArgs, Input, abs_path, cwd, evaluate, render, report, run_for};
 use crate::config::Config;
+use crate::drv_feed::Feed;
 use crate::error::{self, Error as CrateError};
 use crate::eval::{Error, ErrorKind, Evaluator, Pos};
 use crate::jobs::cache::Resolver;
@@ -19,7 +20,7 @@ use crate::session::{self, Session};
 use crate::{argv, config, ignored, log};
 use std::collections::BTreeMap;
 use std::io::{self, BufWriter, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
@@ -308,6 +309,12 @@ pub fn cmd_eval_jobs(argv: &[String]) -> i32 {
     // nothing itself, and a worker is one evaluator thread with no cache. WASI
     // cannot start a worker, so it is always one process.
     if j.collector() {
+        if Session::current().settings().drv_feed.is_some() {
+            log::line(
+                "warning: IETS_DRV_FEED is ignored by eval-jobs with worker processes; \
+                 pass --max-memory-size 0 to evaluate in one",
+            );
+        }
         let argv = worker_argv(argv, &mut j);
         return jobs_collector(&argv, a.workers, &j, &transport, t0);
     }
@@ -506,12 +513,37 @@ fn jobs_single(
             Ok(s) => s,
             Err(e) => return e.report(),
         };
+        // each derivation to a scheduler as it is made, and each job as a
+        // root once its line is out (`crate::drv_feed`)
+        let feed = match &ev.session().settings().drv_feed {
+            Some(to) => {
+                let started = log::open_sink(Path::new(to))
+                    .map_err(|e| CrateError::io(format!("opening IETS_DRV_FEED {to}"), e))
+                    .and_then(|out| Feed::start(transport, ev.drv.drvs.clone(), ev.known.clone(), out));
+                match started {
+                    Ok((feed, hook)) => {
+                        let _ = ev.session().drv_feed.set(hook.clone());
+                        Some((feed, hook))
+                    }
+                    Err(e) => return e.report(),
+                }
+            }
+            None => None,
+        };
+        let roots = feed.as_ref().map(|(_, hook)| hook.clone());
         let em = emitter.clone();
         let inst = Instantiator::start(
             store,
             Box::new(move |mut lines| {
                 if let Some(r) = &mut resolver {
                     r.resolve(&mut lines)?;
+                }
+                if let Some(hook) = &roots {
+                    for l in &lines {
+                        if let Line::Job(job) = l {
+                            hook.want(job.drv_path.clone(), job.outputs.keys().cloned().collect());
+                        }
+                    }
                 }
                 let mut e = em.lock().unwrap();
                 for l in lines {
@@ -523,7 +555,13 @@ fn jobs_single(
         let walked = jobs::run(ev, root, &mut |line| inst.push(line));
         let store = inst.finish();
         if let Err(e) = walked {
+            // the feed ends without `eof`: the scheduler starts nothing more
             return report(ev, &e);
+        }
+        if let Some((feed, _)) = feed
+            && let Err(e) = feed.finish(&[])
+        {
+            return e.report();
         }
         let store = match store {
             Ok(r) => r,
