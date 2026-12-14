@@ -28,6 +28,12 @@ enum Kind {
 
 mod nix;
 
+/// Determinate Nix's own settings, which a Determinate host's nix.conf sets
+/// (its OpenTelemetry export writes `otlp` and `otlp-endpoint`). Nix
+/// doesn't have them, so they aren't in `nix::SETTINGS`, and iets reads
+/// none of them: known, so each run doesn't warn that they're unknown.
+const DETERMINATE: &[(&str, Kind)] = &[("otlp", Kind::Bool), ("otlp-endpoint", Kind::Other)];
+
 /// `sandbox` also takes `relaxed`, and `max-jobs` `auto`: `check_value` has
 /// these two.
 fn kind(name: &str) -> Option<Kind> {
@@ -36,7 +42,8 @@ fn kind(name: &str) -> Option<Kind> {
         _ => nix::SETTINGS
             .binary_search_by_key(&name, |s| s.0)
             .ok()
-            .map(|i| nix::SETTINGS[i].1),
+            .map(|i| nix::SETTINGS[i].1)
+            .or_else(|| DETERMINATE.iter().find(|s| s.0 == name).map(|s| s.1)),
     }
 }
 
@@ -931,6 +938,16 @@ mod tests {
                 .iter()
                 .any(|n| n == "cores")
         );
+    }
+
+    #[test]
+    fn determinate_settings_are_known() {
+        let text = "otlp = true\notlp-endpoint = http://127.0.0.1:4318\n";
+        from_str(text, "t").unwrap().note_ignored();
+        let unknown = ignored::noted("unknown-setting");
+        for known in ["otlp", "otlp-endpoint"] {
+            assert!(!unknown.iter().any(|n| n == known), "{known}");
+        }
     }
 
     #[test]
