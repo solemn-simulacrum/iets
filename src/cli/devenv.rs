@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use crate::api::installable::{self, drv_roots};
 use crate::api::{self, build};
-use crate::build::backend::{Backend, Batch, Job, Worker};
+use crate::build::backend::{self, Backend, Batch, Job, Worker};
+use crate::build::tk;
 use crate::build::upload::{PlanUpload, Uploader};
 use crate::builtins::derivation::{DrvInfo, load_drv, load_drv_traced};
 use crate::cli::help::{arg_error, each_arg};
@@ -626,7 +627,15 @@ fn dev_env_build(ev: &mut Evaluator, a: EvalArgs, d: &DevEnvArgs) -> Result<DevE
                 jobs: slice::from_ref(&job),
                 drvs: &|_| Ok(Vec::new()),
             };
-            for s in w.submit(&batch, &mut |e| sink.event(e))?.values() {
+            // under `tri`, triskaidekaphile builds the shell's inputs
+            // anywhere in the pool and brings them home to this daemon
+            let verdicts = match tk::active() {
+                Some(t) if d.transport == backend::local() => {
+                    tk::submit(t, &mut w, &batch, &mut |e| sink.event(e))?
+                }
+                _ => w.submit(&batch, &mut |e| sink.event(e))?,
+            };
+            for s in verdicts.values() {
                 if !s.ok {
                     sink.event(failed_event(&env_path.to_string(), &s.reason));
                 }

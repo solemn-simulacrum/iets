@@ -17,7 +17,7 @@ use crate::{log, profile, settings};
 
 pub fn classic_name(argv0: &OsStr) -> Option<String> {
     let base = Path::new(argv0).file_name()?.to_str()?.to_string();
-    cli::classic::NAMES.contains(&base.as_str()).then_some(base)
+    (cli::classic::NAMES.contains(&base.as_str()) || base == cli::classic::TRI).then_some(base)
 }
 
 /// An `exit` on the evaluator thread has to end the command here too. WASI
@@ -92,7 +92,7 @@ pub fn dispatch(session: &Session, mut argv: Vec<String>, classic: Option<String
     }
     // `iets nix-build …` is `nix-build …`
     let (classic, argv) = match (classic, argv.first()) {
-        (None, Some(c)) if cli::classic::NAMES.contains(&c.as_str()) => {
+        (None, Some(c)) if cli::classic::NAMES.contains(&c.as_str()) || c == cli::classic::TRI => {
             (Some(c.clone()), argv[1..].to_vec())
         }
         (classic, _) => (classic, argv),

@@ -519,7 +519,9 @@ fn jobs_single(
             Some(to) => {
                 let started = log::open_sink(Path::new(to))
                     .map_err(|e| CrateError::io(format!("opening IETS_DRV_FEED {to}"), e))
-                    .and_then(|out| Feed::start(transport, ev.drv.drvs.clone(), ev.known.clone(), out));
+                    .and_then(|out| {
+                        Feed::start(transport, ev.drv.drvs.clone(), ev.known.clone(), out)
+                    });
                 match started {
                     Ok((feed, hook)) => {
                         let _ = ev.session().drv_feed.set(hook.clone());

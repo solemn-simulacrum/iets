@@ -53,7 +53,7 @@ const GLOBALS: &[(&str, usize)] = &[
     ("-k", 0),
 ];
 
-fn global_arity(s: &str) -> Option<usize> {
+pub(super) fn global_arity(s: &str) -> Option<usize> {
     let listed = GLOBALS.iter().find(|(f, _)| *f == s).map(|(_, n)| *n);
     listed.or_else(|| config::flag(s).map(|(_, v)| usize::from(v.is_none())))
 }
@@ -106,7 +106,7 @@ pub fn main(argv: &[String]) -> i32 {
 
 /// The index of the subcommand word: the first argument that is not one of
 /// the global flags iets accepts.
-fn find_sub(argv: &[String]) -> Result<usize, String> {
+pub(super) fn find_sub(argv: &[String]) -> Result<usize, String> {
     let mut i = 0;
     while i < argv.len() {
         let s = &argv[i];
@@ -465,6 +465,39 @@ fn dev_env_main(argv: &[String], rest: &[String]) -> i32 {
     // no flag reached here, so main.cc's default stands
     pass.push("--pure-eval".into());
     devenv::cmd_print_dev_env(&pass)
+}
+
+/// The names of `checks.<system>` of the flake `flake`, for `tri flake
+/// check` to build them all at once before `nix flake check` looks. `globals`
+/// are the global flags of the command line. `Err` says why not, and the
+/// real nix then does it all.
+pub(super) fn check_names(globals: &[String], flake: &str) -> Result<Vec<String>, String> {
+    let mut n = Nix::default();
+    n.parse(globals, |_, _, _| Ok(false))?;
+    if !n.installables.is_empty() || n.expr.is_some() || n.file.is_some() {
+        return Err("only global flags go before the flake".into());
+    }
+    let (cfg, _, _) = nix_settings(&mut n.c, false, false)?;
+    let system = cfg.system();
+    let ec = eval_config(&n.c, &cfg);
+    let what = format!("{flake}#.checks.\"{system}\"");
+    let flake = flake.to_string();
+    match cli::run_reported(Run::on(ec), move |ev, _| {
+        let v = resolve(ev, &n, &what, &cwd())?;
+        let attrs = ev.force_attrs(v, Pos::NONE, "while listing the flake's checks")?;
+        let sorted = print::lexicographic_order(ev, attrs);
+        let names: Vec<String> = sorted
+            .map(|a| String::from_utf8_lossy(ev.interner.name(a.sym)).into_owned())
+            .collect();
+        Ok(names
+            .into_iter()
+            .map(|c| format!("{flake}#checks.\"{system}\".\"{c}\""))
+            .collect())
+    }) {
+        Outcome::Ok(names) => Ok(names),
+        Outcome::Failed(code) => Err(format!("listing the checks failed ({code})")),
+        Outcome::Unsupported(why) => Err(why),
+    }
 }
 
 /// The value one installable names: an attribute of the `--expr`/`--file`

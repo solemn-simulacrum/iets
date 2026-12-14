@@ -101,6 +101,9 @@ pub fn parse_flake_ref(arg: &str, cwd: &[u8], home: Option<&[u8]>) -> Result<Fla
         let root = scm_root(&p, scm, loc)?;
         return scm_flake(&p, scm, loc, parse_attr_path(&p.fragment)?, root);
     }
+    if let Some(fr) = locked_store_flake(&p, loc)? {
+        return Ok(fr);
+    }
     let why = match ty {
         Some("path") => None,
         Some("indirect") => Some(format!(
@@ -149,6 +152,47 @@ pub fn parse_flake_ref(arg: &str, cwd: &[u8], home: Option<&[u8]>) -> Result<Fla
         };
     }
     Ok(fr)
+}
+
+/// `path:/nix/store/<hash>-source?narHash=…[&rev=…][&revCount=…][&lastModified=…]`,
+/// a tree already in the store under its `narHash`'s name: how `tri` hands
+/// over a remote flake the real nix locked and fetched, so `self.rev` and
+/// `self.lastModified` stay Nix's and nothing is hashed or fetched again.
+/// `None` for any other reference.
+fn locked_store_flake(p: &flakeref::Parsed, loc: &str) -> Result<Option<FlakeRef>> {
+    const LOCKED: [&str; 6] = ["type", "path", "narHash", "lastModified", "rev", "revCount"];
+    if p.bare
+        || source::str_attr(&p.input, "type") != Some("path")
+        || !p.input.contains_key("narHash")
+    {
+        return Ok(None);
+    }
+    if !p.dir.is_empty() {
+        return Err(Error::Unsupported(format!(
+            "'dir' in the locked flake reference '{loc}' is not supported"
+        )));
+    }
+    if let Some(k) = p.input.keys().find(|k| !LOCKED.contains(&k.as_str())) {
+        return Err(Error::Unsupported(format!(
+            "'{k}' in the locked flake reference '{loc}' is not supported"
+        )));
+    }
+    let hash = source::parse_nar_hash(source::str_attr(&p.input, "narHash").unwrap_or(""))?;
+    let named = treestore::store_path("source", &hash)?.to_full_string();
+    // the tree is found by its narHash; a path that says otherwise would
+    // make the reference mean two things
+    if source::str_attr(&p.input, "path") != Some(named.as_str()) {
+        return Err(Error::Unsupported(format!(
+            "the locked flake reference '{loc}' does not name the store path of its narHash ({named})"
+        )));
+    }
+    Ok(Some(FlakeRef {
+        dir: PathBuf::from(&named),
+        source: SourceRef::Locked(p.input.clone()),
+        attr: parse_attr_path(&p.fragment)?,
+        probed: false,
+        lock: None,
+    }))
 }
 
 /// The local repository path named by an explicit SCM URL.
@@ -1084,6 +1128,29 @@ mod tests {
         assert!(parse_attr_path("a.\"b").is_err());
         let typed = argv::encode("a.\u{10FF80}".into());
         assert_eq!(parse_attr_path(&typed).unwrap(), ["a", "\u{10FF80}"]);
+    }
+
+    /// What `tri` hands over for a remote flake: the store path its
+    /// `narHash` names, with the revision facts, as a locked tree.
+    #[test]
+    fn a_locked_store_tree_is_a_root_flake() {
+        let sri = "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y=";
+        let hash = source::parse_nar_hash(sri).unwrap();
+        let path = treestore::store_path("source", &hash)
+            .unwrap()
+            .to_full_string();
+        let q = "narHash=sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t%2FY%3D&rev=a349d4b3ce421fa2a68b233bf13609665ebf0884&lastModified=1796840808";
+        let fr = parse_flake_ref(&format!("path:{path}?{q}#hello"), b"/", None).unwrap();
+        assert_eq!(fr.dir, PathBuf::from(&path));
+        assert_eq!(fr.attr, ["hello"]);
+        let SourceRef::Locked(attrs) = &fr.source else {
+            panic!("not locked: {:?}", fr.source)
+        };
+        assert_eq!(source::str_attr(attrs, "narHash"), Some(sri));
+        // a path the narHash does not name, or a key Nix's path input lacks
+        let other = "/nix/store/00000000000000000000000000000000-source";
+        assert!(parse_flake_ref(&format!("path:{other}?{q}"), b"/", None).is_err());
+        assert!(parse_flake_ref(&format!("path:{path}?{q}&ref=main"), b"/", None).is_err());
     }
 
     #[rstest]

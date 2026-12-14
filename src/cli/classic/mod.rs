@@ -9,11 +9,13 @@ pub mod fmt;
 pub mod instantiate;
 pub mod nix;
 pub mod shell;
+pub mod tri;
 
 pub use crate::api::lookup_file_arg;
 use crate::session::exit;
 use crate::sys::process;
 use std::process::Command;
+use std::sync::OnceLock;
 
 use crate::cli::{EvalArgs, EvalFlags, abs_path, eval_flag, full_includes, jobs};
 use crate::config::{self, Config};
@@ -33,6 +35,21 @@ pub const NAMES: &[&str] = &[
     "nix",
 ];
 
+/// `tri`: iets' `nix` with triskaidekaphile building (`tri::main`). Not
+/// among [`NAMES`], which are the names of the commands iets stands in for;
+/// `tri` stands in for `nix`.
+pub const TRI: &str = "tri";
+
+/// The real program a fallback runs for the classic name `name`.
+pub fn real_name(name: &str) -> &str {
+    if name == TRI { "nix" } else { name }
+}
+
+/// The command line a fallback hands the real program, when it is not the
+/// one iets worked on: `tri` rewrites remote flake references into locked
+/// store paths for iets, and the real nix gets what the user typed.
+static ORIGINAL_ARGV: OnceLock<Vec<String>> = OnceLock::new();
+
 /// Runs the classic command `name`. `argv` is everything after `argv[0]`.
 pub fn dispatch(name: &str, argv: &[String]) -> i32 {
     log::set_classic();
@@ -40,6 +57,7 @@ pub fn dispatch(name: &str, argv: &[String]) -> i32 {
         fallback(name, argv, "nix-fallback is always");
     }
     match name {
+        TRI => tri::main(argv),
         "nix-instantiate" => instantiate::main(argv),
         "nix-build" => build::main(argv),
         "nix-shell" => shell::main(argv),
@@ -51,6 +69,8 @@ pub fn dispatch(name: &str, argv: &[String]) -> i32 {
 /// Execs the real `name` with the same arguments. `nix-fallback = never` makes
 /// this an error instead, so a test can see which cases fall back.
 pub fn fallback(name: &str, argv: &[String], reason: &str) -> ! {
+    let name = real_name(name);
+    let argv = ORIGINAL_ARGV.get().map_or(argv, Vec::as_slice);
     log::line(&format!("iets: falling back to {name}: {reason}"));
     if Session::current().settings().nix_fallback == NixFallback::Never {
         log::line(&format!("iets: nix-fallback is never, not running {name}"));

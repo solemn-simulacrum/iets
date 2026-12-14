@@ -23,6 +23,7 @@ pub mod fixhash;
 pub mod outputs;
 pub mod realise;
 pub mod render;
+pub mod tk;
 pub mod upload;
 
 use std::cell::OnceCell;
@@ -325,7 +326,14 @@ impl Dispatcher {
                         .note(&String::from_utf8_lossy(&l.line));
                 }
             };
-            backend::open(transport, options, &mut first)?
+            // `tri`: the local daemon's builds go to triskaidekaphile, which
+            // brings their outputs home to it (`tk`)
+            match tk::active() {
+                Some(t) if *transport == backend::local() => {
+                    Box::new(tk::TkBackend::open(t, transport, options, &mut first)?)
+                }
+                _ => backend::open(transport, options, &mut first)?,
+            }
         };
         backend.note_connect(t0.elapsed());
         Ok(Dispatcher::with_backend(backend, prov, reporter))
